@@ -11,6 +11,7 @@
   const KIND = {
     daily: { icon: "first-aid-kit", c: "#e11d48", label: "สรุปประจำวัน" },
     expiry: { icon: "hourglass", c: "#d97706", label: "ยาใกล้หมดอายุ" },
+    inspection: { icon: "calendar-exclamation", c: "#7c3aed", label: "ครบกำหนดตรวจกล่องยา" },
     case: { icon: "urgent", c: "#dc2626", label: "เปิดกล่องยา" },
     escalate: { icon: "alert-triangle", c: "#ea580c", label: "ยังไม่มีผู้รับทราบ" },
     account: { icon: "user-plus", c: "#7c3aed", label: "คำขอบัญชี" },
@@ -214,6 +215,10 @@
         ${itemsTable(d.items || [], d.total, "รายการยาที่หมด/ใกล้หมดอายุ")}
         ${(d.overdue || []).length ? `<div class="card mt-16"><div class="card-head"><h3>${ic("calendar-exclamation")} กล่องที่เลยวันตรวจ</h3></div>
           ${d.overdue.map((b) => `<div class="list-row click" onclick="App.go('inspect','${esc(b.boxId)}')"><div class="grow"><div style="font-weight:600">${esc(b.boxCode)}</div><div class="xs faint">${esc(b.location)}</div></div><span class="pill warn">ครบกำหนด ${esc(fmtD(b.inspectionDate))}</span>${ic("chevron-right", "faint")}</div>`).join("")}</div>` : ""}`;
+    } else if (n.kind === "inspection") {
+      body = `<div class="card"><div class="card-head"><h3>${ic("calendar-exclamation")} กล่องที่ถึงกำหนดตรวจ</h3></div>
+        ${(d.boxes || []).map((b) => `<div class="list-row click" onclick="App.go('inspect','${esc(b.boxId)}')"><div class="grow"><div style="font-weight:600">${esc(b.boxCode)}</div><div class="xs faint">${esc(b.location || "")} · นัด ${esc(fmtD(b.inspectionDate))}</div></div><span class="pill ${b.days < 0 ? "danger" : b.days === 0 ? "warn" : "plain"}">${b.days < 0 ? `เลย ${-b.days} วัน` : b.days === 0 ? "วันนี้" : `อีก ${b.days} วัน`}</span>${ic("chevron-right", "faint")}</div>`).join("")}</div>
+        <div class="xs faint mt-12">ข้อมูล ณ เวลาที่แจ้ง · กดที่กล่องเพื่อเริ่มตรวจ</div>`;
     } else if (n.kind === "expiry") {
       body = itemsTable(d.items || [], d.total, "ยาที่ถึงรอบแจ้งเตือน");
     } else if (n.kind === "case" || n.kind === "escalate") {

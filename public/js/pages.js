@@ -510,7 +510,7 @@
     try { App._flex = await api("apiFlexPreview", S.token); App.flexShow("open"); }
     catch (e) { const el = $("#flexStage"); if (el) el.innerHTML = `<div class="small muted">ยังแสดงตัวอย่างไม่ได้ — Backend ยังเป็นเวอร์ชันเก่า (ต้อง deploy Edge Function v2.13.0 ก่อน)</div>`; }
   };
-  const FLEX_NAMES = { open: "เปิดกล่อง", escalate: "ยังไม่มีผู้รับทราบ", expiry: "ยาใกล้หมดอายุ", daily: "สรุปรายวัน", test: "ทดสอบ" };
+  const FLEX_NAMES = { open: "เปิดกล่อง", escalate: "ยังไม่มีผู้รับทราบ", expiry: "ยาใกล้หมดอายุ", inspection: "ครบกำหนดตรวจ", daily: "สรุปรายวัน", test: "ทดสอบ" };
   App.flexSend = async (k = App._flexKind || "open", quiet = false) => {
     try {
       const r = await api("apiTestFlex", S.token, k);
@@ -520,7 +520,7 @@
     } catch (e) { fail(e); return false; }
   };
   App.flexSendAll = async () => {
-    const ks = ["open", "escalate", "expiry", "daily"];
+    const ks = ["open", "escalate", "expiry", "inspection", "daily"];
     let ok = 0;
     for (const k of ks) { if (await App.flexSend(k, true)) ok++; }
     toast(`ส่งตัวอย่างเข้ากลุ่ม ${ok}/${ks.length} แบบ`, ok < ks.length);
@@ -529,7 +529,7 @@
     App._flexKind = k;
     const nm = $("#flexSendName"); if (nm) nm.textContent = FLEX_NAMES[k] || k;
     $$("#flexSeg button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
-    const el = $("#flexStage"); if (el && App._flex) el.innerHTML = flexHtml(App._flex[k]);
+    const el = $("#flexStage"); if (el && App._flex) el.innerHTML = App._flex[k] ? flexHtml(App._flex[k]) : `<div class="xs faint">ยังไม่มีตัวอย่างการ์ดแบบนี้</div>`;
   };
 
   // เปิดหน้า QR บน "เว็บที่กำลังใช้อยู่" (ไม่ใช้ qrUrl ซึ่งชี้ไป PUBLIC_SITE_URL) — ทดลองบนเว็บซ้อมได้โดยไม่ไปบันทึกในระบบจริง
@@ -546,6 +546,7 @@
     ["case", "เปิดกล่องยาฉุกเฉิน", "แนะนำให้เปิดไว้เสมอ"],
     ["escalate", "แจ้งซ้ำ · ยังไม่มีผู้รับทราบ", ""],
     ["expiry", "ยาใกล้หมดอายุ (30/15/7 วัน)", ""],
+    ["inspection", "ครบกำหนดตรวจกล่องยา", ""],
     ["daily", "สรุปประจำวัน 08:00 น.", ""],
     ["account", "คำขอบัญชี / ลืมรหัสผ่าน", "admin"],
     ["test", "ทดสอบการแจ้งเตือน", "admin"],
@@ -1377,7 +1378,7 @@
     } else if (t === "options") {
       body = `<div class="card card-pad"><h3>รายการตัวเลือก</h3><div class="muted small mt-4">ข้อความที่ผู้ใช้เลือกแทนการพิมพ์ เพิ่ม ลบ แก้ หรือสลับลำดับได้เอง การแก้ไขไม่กระทบข้อมูลที่บันทึกไปแล้ว</div></div>${mergeCard()}${optionsTab()}`;
     } else if (t === "notify") {
-      const mk = String(s.MOPH_KINDS ?? "open,escalate,expiry").split(",").map((x) => x.trim());
+      const mk = String(s.MOPH_KINDS ?? "open,escalate,expiry,inspection").split(",").map((x) => x.trim());
       const mkBox = (k, l) => `<label class="row gap-8 small" style="cursor:pointer"><input type="checkbox" data-mk="${k}" ${mk.includes(k) ? "checked" : ""} onchange="App.mophKinds()"> ${l}</label>`;
       body = `<div class="card card-pad"><div class="row between wrap gap-8"><div><h3>หมอพร้อม (MOPH Notify) → กลุ่ม LINE</h3><div class="muted small mt-4">ส่งการ์ดแจ้งเตือนเข้ากลุ่ม LINE ผ่านบอทหมอพร้อม · <b>ไม่ใช้โควตา LINE OA</b> ของโรงพยาบาล · ข้อความไม่แสดง HN</div></div>
           <span class="pill ${s.MOPH_ENABLED === "1" && s.MOPH_KEYS_SET ? "ok" : "plain"}">${s.MOPH_ENABLED === "1" && s.MOPH_KEYS_SET ? "เปิดใช้งาน" : s.MOPH_KEYS_SET ? "ตั้งค่า key แล้ว · ยังปิดอยู่" : "ยังไม่ได้ตั้งค่า"}</span></div>
@@ -1386,7 +1387,10 @@
           <div></div>
           ${field("Client Key (Client_ID)", `<input class="input secret-in" data-s="MOPH_CLIENT_KEY" type="text" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${s.MOPH_KEYS_SET ? `ตั้งค่าแล้ว${s.MOPH_CLIENT_HINT ? ` (${esc(s.MOPH_CLIENT_HINT)})` : ""} · เว้นว่างถ้าไม่เปลี่ยน` : "วาง Client_ID"}">`)}
           ${field("Secret Key (Secret)", `<input class="input secret-in" data-s="MOPH_SECRET_KEY" type="text" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${s.MOPH_KEYS_SET ? "ตั้งค่าแล้ว · เว้นว่างถ้าไม่เปลี่ยน" : "วาง Secret"}">`, "เก็บในฐานข้อมูลฝั่งเซิร์ฟเวอร์ ไม่ส่งกลับมาที่หน้าเว็บ")}
-          ${field("ส่งเรื่องไหนเข้ากลุ่ม", `<div class="col gap-8 mt-4">${mkBox("open", "เปิดกล่องยาฉุกเฉิน")}${mkBox("escalate", "แจ้งซ้ำเมื่อยังไม่มีผู้รับทราบ")}${mkBox("expiry", "ยาใกล้หมดอายุตามรอบวัน (30/15/7)")}${mkBox("daily", "สรุปภาพรวมรายวัน 08:00 น.")}</div><input type="hidden" data-s="MOPH_KINDS" value="${esc(mk.join(","))}">`, "", "full")}
+          ${field("ส่งเรื่องไหนเข้ากลุ่ม", `<div class="col gap-8 mt-4">${mkBox("open", "เปิดกล่องยาฉุกเฉิน")}${mkBox("escalate", "แจ้งซ้ำเมื่อยังไม่มีผู้รับทราบ")}${mkBox("expiry", "ยาใกล้หมดอายุตามรอบวัน (30/15/7)")}${mkBox("inspection", "ครบกำหนดตรวจกล่องยา (ก่อนวันนัด · วันนัด · เลยกำหนด)")}${mkBox("daily", "สรุปภาพรวมรายวัน 08:00 น.")}</div><input type="hidden" data-s="MOPH_KINDS" value="${esc(mk.join(","))}">`, "", "full")}
+          ${field("แจ้งครบกำหนดตรวจกล่องยา", `<select class="input" data-s="LINE_INSPECTION_ALERTS">${opt([["1", "เปิด · ส่งเข้ากลุ่ม 08:00 น. เมื่อถึงรอบ"], ["0", "ปิด"]], s.LINE_INSPECTION_ALERTS ?? "1")}</select>`, "กล่องเดียวกันแจ้งครั้งเดียวต่อรอบ · ตรวจแล้ว/เลื่อนวันนัด = เริ่มรอบใหม่")}
+          ${field("แจ้งก่อนวันนัดตรวจ (วัน)", `<input class="input" data-s="INSPECTION_ALERT_DAYS" value="${esc(s.INSPECTION_ALERT_DAYS || "3,0")}" placeholder="3,0">`, "คั่นด้วยจุลภาค · 0 = แจ้งวันครบกำหนด")}
+          ${field("เลยกำหนดแล้ว แจ้งซ้ำทุก (วัน)", `<input class="input" type="number" min="1" data-s="INSPECTION_OVERDUE_REPEAT_DAYS" value="${esc(s.INSPECTION_OVERDUE_REPEAT_DAYS || "7")}">`, "แจ้งครั้งแรกวันถัดจากวันนัด แล้วซ้ำตามรอบนี้จนกว่าจะตรวจ")}
         </div>
         <details class="mt-12"><summary class="small" style="cursor:pointer"><b>วิธีขอ Client_ID / Secret</b></summary><ol class="small muted mt-8" style="padding-left:18px;line-height:1.8">
           <li>สร้างกลุ่ม LINE และตั้งชื่อกลุ่มก่อน แล้วเชิญบัญชี LINE <b>หมอพร้อม</b> เข้ากลุ่ม</li>
@@ -1406,7 +1410,7 @@
         <div class="alert warn mt-16" style="padding:10px 14px"><div class="grow small">LINE OA แพ็กเกจฟรีมีโควตาจำกัดต่อเดือน และนับตาม<b>จำนวนผู้รับ</b> ถ้าโควตาหมด ข้อความเปิดกล่องจะส่งไม่สำเร็จ และเหตุการณ์นั้นจะไม่มี notification_sent_at</div><div id="lineQuota" class="small nowrap"><button class="btn sm" onclick="App.lineQuota()">ตรวจโควตา</button></div></div>
         <div class="row wrap mt-16" style="justify-content:flex-end"><button class="btn" onclick="App.testNotify('line')">${ic("send")} ทดสอบส่ง LINE OA + Push</button><button class="btn" onclick="App.sendExpiry()">${ic("calendar-exclamation")} ส่งสรุปยาใกล้หมดอายุตอนนี้</button><button class="btn primary" id="setBtn" onclick="App.saveSettings()">บันทึก</button></div></div>`;
       body += `<div class="card card-pad mt-16"><div class="row between wrap gap-12"><div><h3>ตัวอย่างการ์ด LINE</h3><div class="muted small mt-4">หน้าตาจริงที่ส่งเข้า LINE OA (สร้างจากเซิร์ฟเวอร์ด้วยข้อมูลตัวอย่าง · ไม่แสดง HN ตามโครงร่างวิจัย)</div></div>
-        <div class="seg" id="flexSeg">${[["open", "เปิดกล่อง"], ["escalate", "ยังไม่มีผู้รับทราบ"], ["expiry", "ยาใกล้หมดอายุ"], ["daily", "สรุปรายวัน"], ["test", "ทดสอบ"]].map(([k, l], i) => `<button type="button" class="${i ? "" : "on"}" data-k="${k}" onclick="App.flexShow('${k}')">${l}</button>`).join("")}</div></div>
+        <div class="seg" id="flexSeg">${[["open", "เปิดกล่อง"], ["escalate", "ยังไม่มีผู้รับทราบ"], ["expiry", "ยาใกล้หมดอายุ"], ["inspection", "ครบกำหนดตรวจ"], ["daily", "สรุปรายวัน"], ["test", "ทดสอบ"]].map(([k, l], i) => `<button type="button" class="${i ? "" : "on"}" data-k="${k}" onclick="App.flexShow('${k}')">${l}</button>`).join("")}</div></div>
         <div class="flex-stage mt-16" id="flexStage"><div class="xs faint">กำลังโหลดตัวอย่าง…</div></div>
         <div class="row wrap mt-12" style="justify-content:flex-end;align-items:center"><span class="xs faint grow">ส่งการ์ดที่เลือกอยู่ (ข้อมูลสมมติ) เข้ากลุ่มหมอพร้อม · ไม่ใช้โควตา LINE OA</span>
           <button class="btn" id="flexSendBtn" onclick="App.flexSend()">${ic("send")} ส่งการ์ด “<span id="flexSendName">เปิดกล่อง</span>” เข้ากลุ่ม</button><button class="btn ghost" onclick="App.flexSendAll()">ส่งครบทุกแบบ</button></div></div>`;

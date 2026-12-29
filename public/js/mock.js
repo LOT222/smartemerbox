@@ -15,7 +15,7 @@
   const wait = (ms = 180) => new Promise((r) => setTimeout(r, ms));
 
   const settings = {
-    PHARMACY_PHONE: "1234", LINE_EXPIRY_ALERTS: "1", EXPIRY_ALERT_MILESTONES: "30,15,7",
+    PHARMACY_PHONE: "1234", LINE_EXPIRY_ALERTS: "1", EXPIRY_ALERT_MILESTONES: "30,15,7", LINE_INSPECTION_ALERTS: "1", INSPECTION_ALERT_DAYS: "3,0", INSPECTION_OVERDUE_REPEAT_DAYS: "7",
     APP_DISPLAY_NAME: "Smart Emergency Box", HOSPITAL_NAME: "โรงพยาบาลลานสัก", DEPARTMENT_NAME: "กลุ่มงานเภสัชกรรมและคุ้มครองผู้บริโภค",
     APP_CREDIT_TEXT: "ภก.นที อิ่มใจจิตร์ เภสัชกรชำนาญการ กลุ่มงานเภสัชกรรมและคุ้มครองผู้บริโภค โรงพยาบาลลานสัก", DEFAULT_PASSWORD: "1234", ALLOW_SIGNUP: "1", NEAR_EXPIRY_DAYS: "30", RESPONSE_TARGET_MIN: "5", ESCALATE_AFTER_MIN: "15",
     PUBLIC_OPEN_COOLDOWN_SEC: "120", INSPECTION_INTERVAL_DAYS: "30", LINE_SEND_MODE: "broadcast", LINE_TO_ID: "", LINE_TOKEN_SET: true,

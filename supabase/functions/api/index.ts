@@ -7,7 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
 // เลขรุ่น backend — ต้องตรงกับ APP_VERSION ใน public/js/core.js (ดู CHANGELOG.md)
-const APP_VERSION = "2.25.0";
+const APP_VERSION = "2.26.0";
 const SCHEMA_REQUIRED = 8; // migration ล่าสุดที่ backend รุ่นนี้ต้องใช้
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -1589,9 +1589,10 @@ async function apiCron(_c: Ctx, secret: string, kind: string) {
   if (!CRON_SECRET || secret !== CRON_SECRET) throw new Error("ไม่ได้รับอนุญาต");
   if (kind === "daily") {
     const expiry = await sendExpiryMilestones();
+    const inspection = await sendInspectionReminders();
     const digest = await sendDailyDigest(false);
     const cleaned = await cleanupNotices();
-    return { expiry, digest, cleaned };
+    return { expiry, inspection, digest, cleaned };
   }
   // tick: แจ้งเตือนซ้ำเมื่อไม่มีผู้รับทราบ
   const settings = await settingsObject();
@@ -1647,6 +1648,91 @@ async function sendExpiryMilestones() {
     detail: { items: due.slice(0, 100).map(noticeItem), total: due.length },
   }, { tag: "expiry" });
   return { sent: due.length, line };
+}
+// แจ้งวันครบกำหนดตรวจกล่องยาเข้ากลุ่ม (ค่าตั้งต้น ก่อน 3 วัน + วันครบกำหนด + เลยกำหนดแจ้งซ้ำทุก 7 วัน)
+// กันซ้ำด้วยตาราง expiryAlerts (alertKey = insp|boxId|วันนัดตรวจ) → เลื่อนวันนัด/ตรวจแล้ว = รอบใหม่อัตโนมัติ
+function inspMilestones(settings: any) {
+  const ms = String(settings.INSPECTION_ALERT_DAYS || "3,0").split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
+  const rep = Math.max(1, Number(settings.INSPECTION_OVERDUE_REPEAT_DAYS || 7));
+  return { ms, rep };
+}
+function inspMilestoneFor(days: number, ms: number[], rep: number) {
+  if (days >= 0) { const m = ms.find((x) => days <= x); return m == null ? null : m; }
+  return -(Math.floor((-days - 1) / rep) * rep + 1); // เลยกำหนด 1 วัน แล้วซ้ำทุก rep วัน (-1, -8, -15 …)
+}
+async function inspectionDueList(settings: any) {
+  const { ms, rep } = inspMilestones(settings);
+  const data = await buildAppData(null);
+  const today = startOfTodayBkk();
+  const out: any[] = [];
+  for (const b of data.boxes) {
+    if (!b.inspectionDate) continue;
+    const days = daysUntil(b.inspectionDate, today);
+    const m = inspMilestoneFor(days, ms, rep);
+    if (m == null) continue;
+    out.push({ boxId: b.id, boxCode: b.boxCode, location: b.location || "", inspectionDate: b.inspectionDate, lastInspectedAt: b.lastInspectedAt || null, days, milestone: m, alertKey: `insp|${b.id}|${b.inspectionDate}` });
+  }
+  return { list: out.sort((a, b) => a.days - b.days), ms };
+}
+async function sendInspectionReminders() {
+  const settings = await settingsObject();
+  if (String(settings.LINE_INSPECTION_ALERTS ?? "1") !== "1") return { skipped: true, reason: "ปิดอยู่" };
+  const { list, ms } = await inspectionDueList(settings);
+  if (!list.length) return { sent: 0 };
+  const done = new Set<string>();
+  const keys = [...new Set(list.map((c) => c.alertKey))];
+  for (let i = 0; i < keys.length; i += 200) {
+    const { data: rows } = await db.from("expiryAlerts").select("alertKey,milestone").in("alertKey", keys.slice(i, i + 200));
+    (rows || []).forEach((r: any) => done.add(`${r.alertKey}#${r.milestone}`));
+  }
+  const due = list.filter((c) => !done.has(`${c.alertKey}#${c.milestone}`));
+  if (!due.length) return { sent: 0 };
+  const flex = buildInspectionFlex(due, settings);
+  const { line: line0, moph } = await sendGroupThenLine(flex, settings, "inspection");
+  const ok = line0.ok || moph.ok;
+  if (ok) {
+    // ยังไม่ถึงวัน: บันทึกรอบที่ใหญ่กว่าด้วย (ไม่ส่งย้อนหลัง) · เลยกำหนด: บันทึกรอบนั้นรอบเดียว
+    const rows = due.flatMap((c) => (c.milestone >= 0 ? ms.filter((x) => x >= c.milestone) : [c.milestone]).map((x) => ({ alertKey: c.alertKey, milestone: x, boxCode: c.boxCode, drugName: "ตรวจกล่องประจำเดือน", expiryDate: c.inspectionDate, lineOk: true })));
+    for (let i = 0; i < rows.length; i += 500) await db.from("expiryAlerts").upsert(rows.slice(i, i + 500), { onConflict: "alertKey,milestone", ignoreDuplicates: true });
+  }
+  const over = due.filter((c) => c.days < 0).length;
+  await pushWithNotice({
+    kind: "inspection", title: "ครบกำหนดตรวจกล่องยา", link: "inspections",
+    body: due.slice(0, 4).map((c) => `${c.boxCode} (${c.days < 0 ? `เลย ${-c.days} วัน` : c.days === 0 ? "วันนี้" : `อีก ${c.days} วัน`})`).join(" / ") + (due.length > 4 ? ` และอีก ${due.length - 4} กล่อง` : ""),
+    detail: { overdueCount: over, dueCount: due.length - over, boxes: due.slice(0, 50).map((c) => ({ boxId: c.boxId, boxCode: c.boxCode, location: c.location, inspectionDate: c.inspectionDate, days: c.days })) },
+  }, { tag: "inspection" });
+  return { sent: due.length, ok, moph: moph.ok };
+}
+function buildInspectionFlex(due: any[], settings: any) {
+  const sections: [string, (d: any) => boolean, string][] = [
+    ["เลยกำหนดตรวจ", (d) => d.days < 0, C.red],
+    ["ครบกำหนดวันนี้", (d) => d.days === 0, C.amber],
+    ["ใกล้ครบกำหนด", (d) => d.days > 0, C.accent],
+  ];
+  const contents: any[] = [];
+  for (const [title, f, color] of sections) {
+    const list = due.filter(f);
+    if (!list.length) continue;
+    contents.push(txt(`${title} (${list.length} กล่อง)`, "xs", color, true, { margin: contents.length ? "lg" : "none" }));
+    for (const it of list.slice(0, 12)) contents.push({
+      type: "box", layout: "horizontal", margin: "md",
+      contents: [
+        { type: "box", layout: "vertical", flex: 5, contents: [txt(it.boxCode, "sm", C.ink, true), txt(it.location || "-", "xxs", C.muted)] },
+        { type: "box", layout: "vertical", flex: 3, contents: [txt(it.days < 0 ? `เลย ${-it.days} วัน` : it.days === 0 ? "วันนี้" : `อีก ${it.days} วัน`, "sm", it.days < 0 ? C.red : it.days === 0 ? C.amber : C.ink, true, { align: "end" }), txt(`นัด ${fmtDateNum(it.inspectionDate + "T12:00:00+07:00")}`, "xxs", C.muted, false, { align: "end" })] },
+      ],
+    });
+    if (list.length > 12) contents.push(txt(`และอีก ${list.length - 12} กล่อง`, "xs", C.muted, false, { margin: "sm" }));
+  }
+  const over = due.filter((d) => d.days < 0).length;
+  return {
+    type: "flex", altText: `[SEB] ครบกำหนดตรวจกล่องยา ${due.length} กล่อง${over ? ` (เลยกำหนด ${over})` : ""}`,
+    contents: {
+      type: "bubble",
+      header: band("ครบกำหนดตรวจกล่องยา", `${due.length} กล่อง · ${fmtDateNum(nowIso())}`, over ? "#C8363B" : "#7C3AED"),
+      body: { type: "box", layout: "vertical", paddingAll: "18px", contents },
+      footer: footer(settings),
+    },
+  };
 }
 function buildExpiryFlex(due: any[], settings: any) {
   const groups = [...new Set(due.map((d) => d.milestone))].sort((a, b) => a - b);
@@ -1729,7 +1815,7 @@ async function pushWithNotice(n: Notice, extra: any = {}) {
 }
 // ---------- ตั้งค่าการแจ้งเตือนรายบุคคล ----------
 // hide = ไม่แสดงในกล่องแจ้งเตือน/ไม่นับยังไม่อ่าน · mute = ไม่เด้ง Push บนเครื่องของคนนี้ (ทดสอบ = ส่งเสมอ)
-const NOTICE_KINDS = ["case", "escalate", "expiry", "daily", "account", "test", "system"];
+const NOTICE_KINDS = ["case", "escalate", "expiry", "inspection", "daily", "account", "test", "system"];
 function normPrefs(p: any) {
   const pick = (a: any, allowTest: boolean) => (Array.isArray(a) ? a.map(String).filter((k) => NOTICE_KINDS.includes(k) && (allowTest || k !== "test")) : []);
   return { hide: pick(p?.hide, true), mute: pick(p?.mute, false) };   // ทดสอบ: ซ่อนในระบบได้ แต่ Push ส่งถึงเสมอ
@@ -1953,7 +2039,7 @@ async function sendMoph(message: any, settings: any, kind: string) {
 }
 async function sendMophRaw(message: any, settings: any, kind: string) {
   if (String(settings.MOPH_ENABLED || "0") !== "1") return { ok: false, skipped: true, message: "ปิดการส่งหมอพร้อม" };
-  const kinds = String(settings.MOPH_KINDS ?? "open,escalate,expiry").split(",").map((x) => x.trim());
+  const kinds = String(settings.MOPH_KINDS ?? "open,escalate,expiry,inspection").split(",").map((x) => x.trim());
   if (kind !== "test" && !kinds.includes(kind)) return { ok: false, skipped: true, message: `ไม่ได้เลือกส่ง ${kind} เข้าหมอพร้อม` };
   const ck = String(settings.MOPH_CLIENT_KEY || "").trim(), sk = String(settings.MOPH_SECRET_KEY || "").trim();
   if (!ck || !sk) return { ok: false, skipped: true, message: "ยังไม่ได้ตั้งค่า Client Key / Secret Key ของหมอพร้อม" };
@@ -2076,6 +2162,11 @@ function flexSamples(settings: any) {
   return {
     open: buildOpenFlex(ev, box, settings, false), escalate: buildOpenFlex(ev, box, settings, true),
     expiry: buildExpiryFlex(due, settings), daily: buildDigestFlex(items, overdue, settings), test: buildTestFlex(settings),
+    inspection: buildInspectionFlex([
+      { boxCode: "LR-01", location: "ห้องคลอด (LR)", inspectionDate: d(-9), days: -9 },
+      { boxCode: "ER-02", location: box.location, inspectionDate: d(0), days: 0 },
+      { boxCode: "WARD_1", location: "หอผู้ป่วยในชาย", inspectionDate: d(3), days: 3 },
+    ], settings),
   };
 }
 async function apiFlexPreview(_c: Ctx, token: string) {
