@@ -931,13 +931,32 @@
     }
   };
   App.insTab = (t) => { S.insTab = t; App.render(); };
+  // รวม lot ของยาเดียวกัน: "ควรมี" เป็นยอดรวมต่อยา
+  const insKey = (x) => `${String(x.drugName || "").trim()}|${String(x.strength || "").trim()}`;
+  function insGroups(items) {
+    const g = {};
+    for (const x of items) { const k = insKey(x); g[k] = g[k] || { req: 0, sum: 0, n: 0, name: x.drugName, strength: x.strength || "" }; g[k].n++; g[k].req = Math.max(g[k].req, Number(x.requiredQty || 0)); if (x.status !== "missing") g[k].sum += Number(x.actualQty || 0); }
+    return g;
+  }
+  function insRows(items) {
+    const g = insGroups(items), seen = {};
+    return items.map((x) => { const k = insKey(x), first = !seen[k]; seen[k] = 1; return { x, first, ...g[k] }; });
+  }
+  function insReason(items, ins) {
+    if (ins.isReady) return "";
+    const g = Object.values(insGroups(items));
+    const short = g.filter((d) => d.sum < Math.max(d.req, 1)).map((d) => `${d.name}${d.strength ? " " + d.strength : ""} (มี ${d.sum}/${d.req})`);
+    const exp = items.filter((x) => x.status === "expired").map((x) => `${x.drugName} lot ${x.lot || "–"}`);
+    const lines = [short.length ? `<div><b>ยาไม่ครบ:</b> ${esc(short.join(", "))}</div>` : "", exp.length ? `<div><b>ยาหมดอายุ:</b> ${esc(exp.join(", "))}</div>` : ""].join("");
+    return `<div class="card mb-12" style="border-color:var(--danger,#d92d3a)"><div class="card-body small">${ic("alert-triangle")} <b>ไม่ผ่านเพราะ</b>${lines || `<div class="muted">ไม่พบสาเหตุจากรายการยา (ผลบันทึกก่อนแก้เกณฑ์รวม lot — ตรวจซ้ำหรือดูหมายเหตุ)</div>`}</div></div>`;
+  }
   App.viewInspection = async (id) => {
     try {
       const r = await api("apiGetInspection", S.token, id);
       const i = r.inspection;
       const ST = { normal: ["ปกติ", "ok"], near: ["ใกล้หมด", "warn"], expired: ["หมดอายุ", "danger"], missing: ["ขาด", "danger"] };
       drawer(`ผลตรวจ ${esc(i.boxCode)}`, `<div class="grid grid-3 mb-16"><div><div class="xs faint">วันที่</div><b>${fmtDT(i.inspectedAt)}</b></div><div><div class="xs faint">ผู้ตรวจ</div><b>${esc(i.inspectorName || "")}</b></div><div><div class="xs faint">ผล</div>${i.isReady ? `<span class="pill ok">ผ่าน</span>` : `<span class="pill danger">ไม่ผ่าน</span>`}</div></div>
-        <div class="card"><table class="t compact"><thead><tr><th>ยา</th><th>ควรมี/จริง</th><th>Lot</th><th>หมดอายุ</th><th>สถานะ</th></tr></thead><tbody>${r.items.map((x) => `<tr><td>${esc(x.drugName)} <span class="muted">${esc(x.strength || "")}</span></td><td class="tabnum">${esc(x.requiredQty)} / ${esc(x.actualQty ?? "–")}</td><td>${esc(x.lot || "")}</td><td>${fmtD(x.expiryDate)}</td><td><span class="pill ${ST[x.status]?.[1] || ""}">${ST[x.status]?.[0] || x.status}</span></td></tr>`).join("")}</tbody></table></div>
+        ${insReason(r.items, i)}<div class="card"><table class="t compact"><thead><tr><th>ยา</th><th title="ควรมี = ยอดรวมทุก lot ของยานั้น">ควรมี/จริง</th><th>Lot</th><th>หมดอายุ</th><th>สถานะ</th></tr></thead><tbody>${insRows(r.items).map(({ x, first, n, req, sum }) => `<tr><td>${first ? `${esc(x.drugName)} <span class="muted">${esc(x.strength || "")}</span>` : `<span class="xs faint">↳ lot ถัดไป</span>`}</td><td class="tabnum">${first ? `<b class="${sum < Math.max(req, 1) ? "danger-text" : ""}">${esc(req)} / ${esc(sum)}</b>${n > 1 ? `<div class="xs faint">lot นี้ ${esc(x.actualQty ?? "–")}</div>` : ""}` : `<span class="xs faint">lot นี้</span> ${esc(x.actualQty ?? "–")}`}</td><td>${esc(x.lot || "")}</td><td>${fmtD(x.expiryDate)}</td><td><span class="pill ${ST[x.status]?.[1] || ""}">${ST[x.status]?.[0] || x.status}</span></td></tr>`).join("")}</tbody></table></div>
         ${i.problemNote ? `<div class="mt-12"><div class="xs faint">ปัญหาที่พบ</div>${esc(i.problemNote)}</div>` : ""}<div class="xs faint mt-12">ความครบถ้วนของการบันทึก ${i.filledFields}/${i.requiredFields} · ใช้เวลา ${i.durationMin ?? "–"} นาที · ซีล ${esc(i.sealNo || "–")}</div>`);
     } catch (e) { fail(e); }
   };
@@ -966,8 +985,8 @@
       <div class="alert info mb-16" style="padding:10px 14px"><div class="small">ตรวจตามแบบบันทึก (ภาคผนวก ก 1.2) · ระบบจับเวลาการตรวจอัตโนมัติ · สถานะคำนวณจากวันหมดอายุ แก้ไขเองได้</div></div>
       <div class="card"><div class="card-head"><div class="grow"><h3>${esc(b.boxCode)} · ${esc(b.location)}</h3><div class="xs faint">${esc(b.kitName || "")}</div></div><div id="insSummary" class="row wrap"></div></div>
         <div class="table-wrap"><table class="t compact" id="insTable"><thead><tr><th style="min-width:160px">ชื่อยา</th><th>ควรมี</th><th>จำนวนจริง</th><th>Lot</th><th>วันหมดอายุ</th><th>สถานะ</th></tr></thead><tbody>
-        ${b.items.map((it, i) => `<tr data-ins="${i}" data-drug="${esc(it.drugName)}" data-strength="${esc(it.strength || "")}" data-form="${esc(it.form || "")}" data-req="${esc(it.requiredQty || 0)}">
-          <td data-a="name"><b>${esc(it.drugName)}</b> <span class="muted">${esc(it.strength || "")}</span></td><td class="tabnum" data-a="req" data-l="ควรมี">${esc(it.requiredQty || "–")}</td>
+        ${((seen) => b.items.map((it, i) => { const k = insKey(it), first = !seen[k]; seen[k] = 1; return { it, i, first }; }))({}).map(({ it, i, first }) => `<tr data-ins="${i}" data-drug="${esc(it.drugName)}" data-strength="${esc(it.strength || "")}" data-form="${esc(it.form || "")}" data-req="${esc(it.requiredQty || 0)}">
+          <td data-a="name"><b>${esc(it.drugName)}</b> <span class="muted">${esc(it.strength || "")}</span></td><td class="tabnum" data-a="req" data-l="ควรมี (รวมทุก lot)">${first ? esc(it.requiredQty || "–") : `<span class="xs faint">รวมข้างบน</span>`}</td>
           <td data-a="qty" data-l="จำนวนจริง"><input class="input sm" type="number" min="0" data-f="actualQty" value="${esc(it.qty ?? "")}" style="width:76px" oninput="App.insAuto(this)"></td>
           <td data-a="lot" data-l="Lot"><input class="input sm" data-f="lot" value="${esc(it.lot || "")}" style="width:100px"></td>
           <td data-a="exp" data-l="วันหมดอายุ">${dateSel('data-f="expiryDate"', it.expiryDate, "App.insAuto(this)")}</td>
@@ -1001,9 +1020,13 @@
   App.insSummary = function () {
     const st = $$("#insTable [data-f='status']").map((s) => s.value);
     const c = (k) => st.filter((x) => x === k).length;
-    const ok = c("expired") === 0 && c("missing") === 0;
+    // ยาไม่ครบ = รวมทุก lot ของยาเดียวกันแล้วน้อยกว่า "ควรมี" (เกณฑ์เดียวกับ backend)
+    const g = {};
+    $$("#insTable [data-ins]").forEach((tr) => { const k = `${(tr.dataset.drug || "").trim()}|${(tr.dataset.strength || "").trim()}`; g[k] = g[k] || { req: 0, sum: 0 }; g[k].req = Math.max(g[k].req, Number(tr.dataset.req || 0)); if (tr.querySelector('[data-f="status"]').value !== "missing") g[k].sum += Number(tr.querySelector('[data-f="actualQty"]').value || 0); });
+    const short = Object.values(g).filter((x) => x.sum < Math.max(x.req, 1)).length;
+    const ok = c("expired") === 0 && short === 0;
     const el = $("#insSummary");
-    if (el) el.innerHTML = `<span class="pill plain">ตรวจ ${st.length}</span>${c("expired") ? `<span class="pill danger">หมดอายุ ${c("expired")}</span>` : ""}${c("near") ? `<span class="pill warn">ใกล้หมด ${c("near")}</span>` : ""}${c("missing") ? `<span class="pill danger">ขาด ${c("missing")}</span>` : ""}<span class="pill ${ok ? "ok" : "danger"}">${ok ? "ผ่าน" : "ไม่ผ่าน"}</span>`;
+    if (el) el.innerHTML = `<span class="pill plain">ตรวจ ${st.length}</span>${c("expired") ? `<span class="pill danger">หมดอายุ ${c("expired")}</span>` : ""}${c("near") ? `<span class="pill warn">ใกล้หมด ${c("near")}</span>` : ""}${short ? `<span class="pill danger">ยาไม่ครบ ${short}</span>` : ""}<span class="pill ${ok ? "ok" : "danger"}">${ok ? "ผ่าน" : "ไม่ผ่าน"}</span>`;
   };
   App.saveInspection = withBusy("#insBtn", async (boxId) => {
     const b = boxById(boxId);

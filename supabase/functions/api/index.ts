@@ -7,7 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
 // เลขรุ่น backend — ต้องตรงกับ APP_VERSION ใน public/js/core.js (ดู CHANGELOG.md)
-const APP_VERSION = "2.24.0";
+const APP_VERSION = "2.25.0";
 const SCHEMA_REQUIRED = 8; // migration ล่าสุดที่ backend รุ่นนี้ต้องใช้
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -1156,10 +1156,18 @@ async function apiSaveInspection(_c: Ctx, token: string, p: any) {
   for (const it of items) {
     if (it.status === "expired") counts.expired++;
     if (it.status === "near") counts.near++;
-    if (it.status === "missing" || Number(it.actualQty || 0) < Number(it.requiredQty || 0)) counts.missing++;
     req += 4; // จำนวนจริง, lot, วันหมดอายุ, สถานะ
     filled += [it.actualQty, it.lot, it.expiryDate, it.status].filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
   }
+  // ยาขาด: นับรายยา (รวมทุก lot ของยาเดียวกัน) เทียบกับ "ควรมี" ของยานั้น — "ควรมี" เป็นยอดรวมต่อยา ไม่ใช่ต่อ lot
+  const byDrug: Record<string, { qty: number; req: number }> = {};
+  for (const it of items) {
+    const k = `${String(it.drugName || "").trim()}|${String(it.strength || "").trim()}`;
+    byDrug[k] = byDrug[k] || { qty: 0, req: 0 };
+    if (it.status !== "missing") byDrug[k].qty += Number(it.actualQty || 0);
+    byDrug[k].req = Math.max(byDrug[k].req, Number(it.requiredQty || 0));
+  }
+  counts.missing = Object.values(byDrug).filter((x) => x.qty < Math.max(x.req, 1)).length;
   const isReady = counts.expired === 0 && counts.missing === 0;
   const started = parseClientTime(p.startedAt);
   const finished = parseClientTime(p.finishedAt) || new Date();
